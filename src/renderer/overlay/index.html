@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>YaWeb Pointer — overlay</title>
+<style>
+  :root {
+    --yaweb-red: #E63950;
+    --yaweb-red-dark: #C21A30;
+  }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    cursor: default;
+  }
+
+  /* Border only shows while drawing, so you always know the overlay is armed. */
+  #frame {
+    position: fixed;
+    inset: 0;
+    border: 3px solid transparent;
+    transition: border-color 120ms ease;
+    pointer-events: none;
+  }
+  body.draw #frame { border-color: var(--yaweb-red); }
+
+  #hud {
+    position: fixed;
+    top: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: rgba(18, 18, 20, 0.82);
+    color: #fff;
+    font-size: 13px;
+    letter-spacing: 0.2px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+
+  #dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #6b7280;
+    box-shadow: 0 0 0 4px rgba(107, 114, 128, 0.22);
+  }
+  body.draw #dot {
+    background: var(--yaweb-red);
+    box-shadow: 0 0 0 4px rgba(230, 57, 80, 0.28);
+  }
+
+  kbd {
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.12);
+    font: inherit;
+    font-size: 12px;
+  }
+
+  .muted { opacity: 0.62; }
+
+  /* Alpha-compositing probe: soft gradient + blur must blend with the desktop,
+     not against an opaque black rectangle. */
+  #probe {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 320px;
+    height: 180px;
+    border-radius: 20px;
+    background: linear-gradient(135deg, var(--yaweb-red), var(--yaweb-red-dark));
+    opacity: 0.55;
+    filter: blur(0.4px);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <div id="frame"></div>
+  <div id="probe"></div>
+  <div id="hud">
+    <span id="dot"></span>
+    <strong id="state">click-through</strong>
+    <span class="muted">
+      <kbd>Alt</kbd>+<kbd>D</kbd> dibujar ·
+      <kbd>Esc</kbd> salir ·
+      <kbd>Alt</kbd>+<kbd>Q</kbd> cerrar
+    </span>
+  </div>
+
+<script>
+  const state = document.getElementById('state')
+
+  window.yaweb.onDrawMode((enabled) => {
+    document.body.classList.toggle('draw', enabled)
+    state.textContent = enabled ? 'modo dibujo' : 'click-through'
+  })
+</script>
+</body>
+</html>
