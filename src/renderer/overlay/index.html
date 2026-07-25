@@ -118,8 +118,8 @@
     if (enabled) refreshHud()
   })
 
-  window.yaweb.onTogglePin(() => {
-    engine.togglePin()
+  window.yaweb.onSetPin((enabled) => {
+    engine.setPin(enabled)
     refreshHud()
   })
 

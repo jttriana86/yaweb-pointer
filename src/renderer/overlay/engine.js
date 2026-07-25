@@ -90,14 +90,13 @@ export class Engine {
    * Turning pin on also rescues whatever is still on screen, so you can save a
    * drawing that was about to fade instead of redrawing it.
    */
-  togglePin() {
-    this.pinMode = !this.pinMode
-    if (this.pinMode) {
+  setPin(enabled) {
+    this.pinMode = enabled
+    if (enabled) {
       for (const stroke of this.strokes) stroke.pinned = true
       this.baseDirty = true
       this.start()
     }
-    return this.pinMode
   }
 
   undo() {
