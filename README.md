@@ -138,3 +138,7 @@ assets/       logo y PNG generados
   funciona la captura por ventana en Windows, no un fallo de la app.
 - **Aplicaciones en pantalla completa exclusiva** (algunos juegos) pueden quedar
   por encima del overlay.
+
+## Licencia
+
+MIT — ver [LICENSE](LICENSE).
