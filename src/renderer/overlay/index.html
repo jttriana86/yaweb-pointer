@@ -7,6 +7,7 @@
   :root {
     --yaweb-red: #E63950;
     --yaweb-amber: #F5A623;
+    --panel: rgba(20, 20, 23, 0.92);
   }
 
   html, body {
@@ -15,6 +16,7 @@
     overflow: hidden;
     background: transparent;
     font-family: "Segoe UI", system-ui, sans-serif;
+    user-select: none;
   }
 
   canvas {
@@ -23,7 +25,6 @@
     pointer-events: none;
   }
 
-  /* Border shows while drawing, so you always know the overlay is armed. */
   #frame {
     position: fixed;
     inset: 0;
@@ -33,116 +34,325 @@
   }
   body.draw #frame { border-color: var(--yaweb-red); }
   body.draw.pin #frame { border-color: var(--yaweb-amber); }
-
   body.draw { cursor: crosshair; }
 
-  #hud {
+  /* ---- toolbar ---- */
+
+  #bar {
     position: fixed;
-    top: 24px;
+    bottom: 28px;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translateX(-50%) translateY(12px);
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 10px 18px;
-    border-radius: 999px;
-    background: rgba(18, 18, 20, 0.82);
-    color: #fff;
-    font-size: 13px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
-    pointer-events: none;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
     opacity: 0;
-    transition: opacity 160ms ease;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
   }
-  body.draw #hud { opacity: 1; }
+  body.draw #bar {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+    pointer-events: auto;
+    cursor: default;
+  }
 
-  #dot {
-    width: 10px;
-    height: 10px;
+  .sep {
+    width: 1px;
+    height: 24px;
+    margin: 0 4px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  button:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  button.on { background: var(--yaweb-red); color: #fff; }
+  button.on.amber { background: var(--yaweb-amber); color: #1a1a1a; }
+  button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .swatch {
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
-    background: var(--yaweb-red);
-    box-shadow: 0 0 0 4px rgba(230, 57, 80, 0.28);
+    border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    transition: transform 120ms ease;
   }
-  body.pin #dot {
-    background: var(--yaweb-amber);
-    box-shadow: 0 0 0 4px rgba(245, 166, 35, 0.28);
+  .swatch:hover { transform: scale(1.14); }
+  .swatch.on { border-color: #fff; transform: scale(1.14); }
+
+  #widths { display: flex; align-items: center; gap: 5px; }
+  .tick {
+    width: 20px;
+    height: 20px;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .tick i {
+    display: block;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+  }
+  .tick.on i { background: #fff; }
+
+  #hint {
+    margin-left: 6px;
+    padding-right: 4px;
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: nowrap;
   }
 
-  kbd {
-    padding: 2px 7px;
-    border-radius: 5px;
-    background: rgba(255, 255, 255, 0.12);
-    font: inherit;
-    font-size: 12px;
-  }
+  /* ---- text editor ---- */
 
-  .muted { opacity: 0.62; }
+  #editor {
+    position: fixed;
+    display: none;
+    min-width: 12px;
+    padding: 0;
+    outline: none;
+    white-space: pre;
+    font-weight: 600;
+    line-height: 1.25;
+    caret-color: currentColor;
+    text-shadow:
+      -1px -1px 0 rgba(0,0,0,.55), 1px -1px 0 rgba(0,0,0,.55),
+      -1px  1px 0 rgba(0,0,0,.55), 1px  1px 0 rgba(0,0,0,.55);
+  }
+  #editor.active { display: block; }
 </style>
 </head>
 <body>
   <canvas id="base"></canvas>
   <canvas id="live"></canvas>
   <div id="frame"></div>
+  <div id="editor" contenteditable="plaintext-only" spellcheck="false"></div>
 
-  <div id="hud">
-    <span id="dot"></span>
-    <strong id="state">dibujando</strong>
-    <span class="muted">
-      <kbd>Alt</kbd>+<kbd>P</kbd> fijar ·
-      <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer ·
-      <kbd>Esc</kbd> limpiar
-    </span>
+  <div id="bar">
+    <button data-tool="pen" title="Lápiz (P)">
+      <svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10a2.1 2.1 0 0 0-3-3L5 16z"/></svg>
+    </button>
+    <button data-tool="highlighter" title="Resaltador (M)">
+      <svg viewBox="0 0 24 24"><path d="M5 19h14"/><path d="M7 15l8-8a2.2 2.2 0 0 1 3 3l-8 8H7z" stroke-width="2.6"/></svg>
+    </button>
+    <button data-tool="arrow" title="Flecha (F)">
+      <svg viewBox="0 0 24 24"><path d="M5 19L19 5"/><path d="M11 5h8v8"/></svg>
+    </button>
+    <button data-tool="rect" title="Rectángulo (R)">
+      <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+    </button>
+    <button data-tool="ellipse" title="Círculo (C)">
+      <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="7"/></svg>
+    </button>
+    <button data-tool="text" title="Texto (T)">
+      <svg viewBox="0 0 24 24"><path d="M5 6h14M12 6v12M9 18h6"/></svg>
+    </button>
+
+    <div class="sep"></div>
+    <div id="colors"></div>
+    <div class="sep"></div>
+    <div id="widths"></div>
+    <div class="sep"></div>
+
+    <button id="pin" title="Fijar trazos (Alt+P)">
+      <svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v5"/></svg>
+    </button>
+    <button id="trash" title="Limpiar (Esc)">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>
+    </button>
+    <span id="hint">clic fuera<br>para dibujar</span>
   </div>
 
 <script type="module">
-  import { Engine, config } from './engine.js'
+  import { Engine, config, COLORS, WIDTHS, currentColor, fontSizeFor, currentWidth } from './engine.js'
 
   const engine = new Engine(
     document.getElementById('base'),
     document.getElementById('live')
   )
 
-  const state = document.getElementById('state')
-  let drawMode = false
+  const bar = document.getElementById('bar')
+  const editor = document.getElementById('editor')
+  const colorsBox = document.getElementById('colors')
+  const widthsBox = document.getElementById('widths')
 
-  function refreshHud() {
-    document.body.classList.toggle('pin', engine.pinMode)
-    state.textContent = engine.pinMode
-      ? 'fijado'
-      : `se borra en ${config.fadeDelay / 1000}s`
+  let drawMode = false
+  let typing = false
+
+  // --- toolbar wiring ------------------------------------------------------
+
+  colorsBox.style.display = 'flex'
+  colorsBox.style.gap = '6px'
+  COLORS.forEach((color, i) => {
+    const dot = document.createElement('div')
+    dot.className = 'swatch'
+    dot.style.background = color
+    dot.title = `Color ${i + 1}`
+    dot.onclick = () => { config.colorIndex = i; refresh() }
+    colorsBox.appendChild(dot)
+  })
+
+  WIDTHS.forEach((w, i) => {
+    const tick = document.createElement('div')
+    tick.className = 'tick'
+    tick.title = `Grosor ${i + 1}`
+    const dot = document.createElement('i')
+    const size = 4 + i * 3
+    dot.style.width = `${size}px`
+    dot.style.height = `${size}px`
+    tick.appendChild(dot)
+    tick.onclick = () => { config.widthIndex = i; refresh() }
+    widthsBox.appendChild(tick)
+  })
+
+  for (const button of bar.querySelectorAll('[data-tool]')) {
+    button.onclick = () => { config.tool = button.dataset.tool; refresh() }
   }
 
-  window.yaweb.onDrawMode((enabled) => {
-    drawMode = enabled
-    document.body.classList.toggle('draw', enabled)
-    if (enabled) refreshHud()
+  document.getElementById('pin').onclick = () => window.yaweb.togglePin()
+  document.getElementById('trash').onclick = () => engine.clear()
+
+  function refresh() {
+    for (const button of bar.querySelectorAll('[data-tool]')) {
+      button.classList.toggle('on', button.dataset.tool === config.tool)
+    }
+    colorsBox.childNodes.forEach((n, i) => n.classList.toggle('on', i === config.colorIndex))
+    widthsBox.childNodes.forEach((n, i) => n.classList.toggle('on', i === config.widthIndex))
+
+    const pin = document.getElementById('pin')
+    pin.classList.toggle('on', engine.pinMode)
+    pin.classList.toggle('amber', engine.pinMode)
+    document.body.classList.toggle('pin', engine.pinMode)
+  }
+
+  // --- text tool -----------------------------------------------------------
+
+  function openEditor(x, y) {
+    typing = true
+    window.yaweb.setTyping(true) // main releases Esc / Ctrl+Z while we type
+
+    editor.textContent = ''
+    editor.style.left = `${x}px`
+    editor.style.top = `${y}px`
+    editor.style.color = currentColor()
+    editor.style.font = `600 ${fontSizeFor(currentWidth())}px "Segoe UI", system-ui, sans-serif`
+    editor.classList.add('active')
+    editor.focus()
+  }
+
+  function closeEditor(commit) {
+    if (!typing) return
+    const text = editor.textContent
+    editor.classList.remove('active')
+    editor.textContent = ''
+    typing = false
+    window.yaweb.setTyping(false)
+
+    if (commit) {
+      const x = parseFloat(editor.style.left)
+      const y = parseFloat(editor.style.top)
+      engine.addText(x, y, text)
+    }
+  }
+
+  editor.addEventListener('keydown', (e) => {
+    e.stopPropagation() // typing must never trigger tool shortcuts
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      closeEditor(true)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      closeEditor(false)
+    }
   })
 
-  window.yaweb.onSetPin((enabled) => {
-    engine.setPin(enabled)
-    refreshHud()
-  })
+  // --- pointer -------------------------------------------------------------
 
-  window.yaweb.onUndo(() => engine.undo())
-  window.yaweb.onClear(() => engine.clear())
+  const onToolbar = (target) => bar.contains(target) || editor.contains(target)
 
-  // Pointer events cover mouse, pen and touch with one code path.
   window.addEventListener('pointerdown', (e) => {
-    if (!drawMode || e.button !== 0) return
+    if (!drawMode || e.button !== 0 || onToolbar(e.target)) return
+
+    if (typing) { closeEditor(true); return }
+
+    if (config.tool === 'text') {
+      openEditor(e.clientX, e.clientY)
+      return
+    }
     engine.begin(e.clientX, e.clientY)
   })
 
   window.addEventListener('pointermove', (e) => {
     if (!drawMode) return
-    engine.extend(e.clientX, e.clientY)
+    engine.extend(e.clientX, e.clientY, e.shiftKey)
   })
 
   window.addEventListener('pointerup', () => {
-    if (!drawMode) return
-    engine.end()
+    if (drawMode) engine.end()
   })
 
-  refreshHud()
+  // --- keyboard ------------------------------------------------------------
+
+  const TOOL_KEYS = { p: 'pen', m: 'highlighter', f: 'arrow', r: 'rect', c: 'ellipse', t: 'text' }
+
+  window.addEventListener('keydown', (e) => {
+    if (!drawMode || typing || e.ctrlKey || e.altKey || e.metaKey) return
+
+    const key = e.key.toLowerCase()
+
+    if (TOOL_KEYS[key]) {
+      config.tool = TOOL_KEYS[key]
+      refresh()
+      return
+    }
+    if (key >= '1' && key <= String(COLORS.length)) {
+      config.colorIndex = Number(key) - 1
+      refresh()
+      return
+    }
+    if (key === '+' || key === '.') {
+      config.widthIndex = Math.min(WIDTHS.length - 1, config.widthIndex + 1)
+      refresh()
+    }
+    if (key === '-' || key === ',') {
+      config.widthIndex = Math.max(0, config.widthIndex - 1)
+      refresh()
+    }
+  })
+
+  // --- main process --------------------------------------------------------
+
+  window.yaweb.onDrawMode((enabled) => {
+    drawMode = enabled
+    document.body.classList.toggle('draw', enabled)
+    if (!enabled) closeEditor(false)
+    refresh()
+  })
+
+  window.yaweb.onSetPin((enabled) => { engine.setPin(enabled); refresh() })
+  window.yaweb.onUndo(() => engine.undo())
+  window.yaweb.onClear(() => { closeEditor(false); engine.clear() })
+
+  refresh()
 </script>
 </body>
 </html>

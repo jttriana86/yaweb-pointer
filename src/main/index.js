@@ -161,6 +161,14 @@ app.whenReady().then(() => {
   globalShortcut.register('Alt+Q', () => app.quit())
 })
 
+ipcMain.on('overlay:toggle-pin', () => setPinMode(!pinMode))
+
+// The text editor needs Esc and Ctrl+Z for itself while it has focus.
+ipcMain.on('overlay:typing', (_event, typing) => {
+  if (typing) unbindDrawShortcuts()
+  else if (drawMode) bindDrawShortcuts()
+})
+
 ipcMain.on('overlay:quit', () => app.quit())
 
 app.on('will-quit', () => globalShortcut.unregisterAll())

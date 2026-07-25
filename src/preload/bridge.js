@@ -9,5 +9,10 @@ contextBridge.exposeInMainWorld('yaweb', {
   onSetPin: (handler) => on('overlay:set-pin', handler),
   onUndo: (handler) => on('overlay:undo', handler),
   onClear: (handler) => on('overlay:clear', handler),
+
+  togglePin: () => ipcRenderer.send('overlay:toggle-pin'),
+  // While the text editor has focus the main process must release Esc and Ctrl+Z
+  // so they reach the editor instead of wiping the board.
+  setTyping: (typing) => ipcRenderer.send('overlay:typing', typing),
   quit: () => ipcRenderer.send('overlay:quit')
 })
