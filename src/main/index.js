@@ -3,12 +3,6 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, screen } = require('electron')
 const path = require('node:path')
 
-// Phase 1 probe: set to true if the transparent window renders black or flickers.
-// Known Windows issue with GPU compositing on some drivers.
-const DISABLE_GPU = false
-
-if (DISABLE_GPU) app.disableHardwareAcceleration()
-
 /** @type {BrowserWindow | null} */
 let overlay = null
 
@@ -53,36 +47,55 @@ function createOverlay() {
   })
 }
 
+function send(channel, payload) {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send(channel, payload)
+}
+
+/**
+ * Shortcuts that only make sense while drawing. Registering these globally at all
+ * times would hijack Esc and Ctrl+Z system-wide, breaking every other app.
+ */
+function bindDrawShortcuts() {
+  globalShortcut.register('Escape', () => {
+    send('overlay:clear')
+    setDrawMode(false)
+  })
+  globalShortcut.register('CommandOrControl+Z', () => send('overlay:undo'))
+}
+
+function unbindDrawShortcuts() {
+  globalShortcut.unregister('Escape')
+  globalShortcut.unregister('CommandOrControl+Z')
+}
+
+function setDrawMode(enabled) {
+  if (drawMode === enabled) return
+  drawMode = enabled
+  applyDrawMode()
+  if (enabled) bindDrawShortcuts()
+  else unbindDrawShortcuts()
+}
+
 function applyDrawMode() {
   if (!overlay) return
   // forward:true keeps sending move events to the renderer while clicks pass through,
-  // which we will need later for hover states. Windows + macOS only.
+  // which we need later for toolbar hover states. Windows + macOS only.
   overlay.setIgnoreMouseEvents(!drawMode, { forward: true })
   overlay.setFocusable(drawMode)
   if (drawMode) overlay.focus()
-  overlay.webContents.send('overlay:draw-mode', drawMode)
-}
-
-function toggleDrawMode() {
-  drawMode = !drawMode
-  applyDrawMode()
+  send('overlay:draw-mode', drawMode)
 }
 
 app.whenReady().then(() => {
   createOverlay()
 
-  globalShortcut.register('Alt+D', toggleDrawMode)
-  globalShortcut.register('Escape', () => {
-    if (drawMode) toggleDrawMode()
-  })
-  // No tray icon yet (phase 3), so we need a way out.
+  globalShortcut.register('Alt+D', () => setDrawMode(!drawMode))
+  globalShortcut.register('Alt+P', () => send('overlay:toggle-pin'))
+  // No tray icon yet (phase 3), so we still need a way out.
   globalShortcut.register('Alt+Q', () => app.quit())
 })
 
 ipcMain.on('overlay:quit', () => app.quit())
 
 app.on('will-quit', () => globalShortcut.unregisterAll())
-
-// Overlay-only app: closing every window must not kill it on macOS semantics,
-// but on Windows there is nothing left to keep alive.
 app.on('window-all-closed', () => app.quit())

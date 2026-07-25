@@ -6,7 +6,7 @@
 <style>
   :root {
     --yaweb-red: #E63950;
-    --yaweb-red-dark: #C21A30;
+    --yaweb-amber: #F5A623;
   }
 
   html, body {
@@ -15,10 +15,15 @@
     overflow: hidden;
     background: transparent;
     font-family: "Segoe UI", system-ui, sans-serif;
-    cursor: default;
   }
 
-  /* Border only shows while drawing, so you always know the overlay is armed. */
+  canvas {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* Border shows while drawing, so you always know the overlay is armed. */
   #frame {
     position: fixed;
     inset: 0;
@@ -27,6 +32,9 @@
     pointer-events: none;
   }
   body.draw #frame { border-color: var(--yaweb-red); }
+  body.draw.pin #frame { border-color: var(--yaweb-amber); }
+
+  body.draw { cursor: crosshair; }
 
   #hud {
     position: fixed;
@@ -41,21 +49,23 @@
     background: rgba(18, 18, 20, 0.82);
     color: #fff;
     font-size: 13px;
-    letter-spacing: 0.2px;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
     pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
   }
+  body.draw #hud { opacity: 1; }
 
   #dot {
     width: 10px;
     height: 10px;
     border-radius: 50%;
-    background: #6b7280;
-    box-shadow: 0 0 0 4px rgba(107, 114, 128, 0.22);
-  }
-  body.draw #dot {
     background: var(--yaweb-red);
     box-shadow: 0 0 0 4px rgba(230, 57, 80, 0.28);
+  }
+  body.pin #dot {
+    background: var(--yaweb-amber);
+    box-shadow: 0 0 0 4px rgba(245, 166, 35, 0.28);
   }
 
   kbd {
@@ -67,44 +77,72 @@
   }
 
   .muted { opacity: 0.62; }
-
-  /* Alpha-compositing probe: soft gradient + blur must blend with the desktop,
-     not against an opaque black rectangle. */
-  #probe {
-    position: fixed;
-    left: 50%;
-    top: 50%;
-    transform: translate(-50%, -50%);
-    width: 320px;
-    height: 180px;
-    border-radius: 20px;
-    background: linear-gradient(135deg, var(--yaweb-red), var(--yaweb-red-dark));
-    opacity: 0.55;
-    filter: blur(0.4px);
-    pointer-events: none;
-  }
 </style>
 </head>
 <body>
+  <canvas id="base"></canvas>
+  <canvas id="live"></canvas>
   <div id="frame"></div>
-  <div id="probe"></div>
+
   <div id="hud">
     <span id="dot"></span>
-    <strong id="state">click-through</strong>
+    <strong id="state">dibujando</strong>
     <span class="muted">
-      <kbd>Alt</kbd>+<kbd>D</kbd> dibujar ·
-      <kbd>Esc</kbd> salir ·
-      <kbd>Alt</kbd>+<kbd>Q</kbd> cerrar
+      <kbd>Alt</kbd>+<kbd>P</kbd> fijar ·
+      <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer ·
+      <kbd>Esc</kbd> limpiar
     </span>
   </div>
 
-<script>
+<script type="module">
+  import { Engine, config } from './engine.js'
+
+  const engine = new Engine(
+    document.getElementById('base'),
+    document.getElementById('live')
+  )
+
   const state = document.getElementById('state')
+  let drawMode = false
+
+  function refreshHud() {
+    document.body.classList.toggle('pin', engine.pinMode)
+    state.textContent = engine.pinMode
+      ? 'fijado'
+      : `se borra en ${config.fadeDelay / 1000}s`
+  }
 
   window.yaweb.onDrawMode((enabled) => {
+    drawMode = enabled
     document.body.classList.toggle('draw', enabled)
-    state.textContent = enabled ? 'modo dibujo' : 'click-through'
+    if (enabled) refreshHud()
   })
+
+  window.yaweb.onTogglePin(() => {
+    engine.togglePin()
+    refreshHud()
+  })
+
+  window.yaweb.onUndo(() => engine.undo())
+  window.yaweb.onClear(() => engine.clear())
+
+  // Pointer events cover mouse, pen and touch with one code path.
+  window.addEventListener('pointerdown', (e) => {
+    if (!drawMode || e.button !== 0) return
+    engine.begin(e.clientX, e.clientY)
+  })
+
+  window.addEventListener('pointermove', (e) => {
+    if (!drawMode) return
+    engine.extend(e.clientX, e.clientY)
+  })
+
+  window.addEventListener('pointerup', () => {
+    if (!drawMode) return
+    engine.end()
+  })
+
+  refreshHud()
 </script>
 </body>
 </html>
