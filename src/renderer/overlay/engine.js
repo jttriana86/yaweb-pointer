@@ -190,7 +190,8 @@ export class Engine {
   }
 
   opacityOf(shape, now) {
-    if (shape.pinned || shape.finishedAt === null) return 1
+    // fadeDelay 0 means "never fade" (the slider's last step).
+    if (shape.pinned || shape.finishedAt === null || config.fadeDelay === 0) return 1
     const age = now - shape.finishedAt
     if (age < config.fadeDelay) return 1
     return 1 - (age - config.fadeDelay) / config.fadeDuration
@@ -262,6 +263,7 @@ export class Engine {
    * pinned it stops entirely, so an idle overlay costs no CPU.
    */
   needsFrames(now) {
+    if (config.fadeDelay === 0) return false
     return this.shapes.some((s) => !s.pinned && this.opacityOf(s, now) > 0)
   }
 

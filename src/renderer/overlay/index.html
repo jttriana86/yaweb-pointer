@@ -54,7 +54,8 @@
     pointer-events: none;
     transition: opacity 160ms ease, transform 160ms ease;
   }
-  body.draw #bar {
+  /* Only the monitor under the cursor shows the toolbar. */
+  body.draw.has-toolbar #bar {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
     pointer-events: auto;
@@ -207,7 +208,7 @@
     dot.className = 'swatch'
     dot.style.background = color
     dot.title = `Color ${i + 1}`
-    dot.onclick = () => { config.colorIndex = i; refresh() }
+    dot.onclick = () => setState({ colorIndex: i })
     colorsBox.appendChild(dot)
   })
 
@@ -220,12 +221,19 @@
     dot.style.width = `${size}px`
     dot.style.height = `${size}px`
     tick.appendChild(dot)
-    tick.onclick = () => { config.widthIndex = i; refresh() }
+    tick.onclick = () => setState({ widthIndex: i })
     widthsBox.appendChild(tick)
   })
 
   for (const button of bar.querySelectorAll('[data-tool]')) {
-    button.onclick = () => { config.tool = button.dataset.tool; refresh() }
+    button.onclick = () => setState({ tool: button.dataset.tool })
+  }
+
+  /** Apply locally for instant feedback, then let main mirror it to every monitor. */
+  function setState(changes) {
+    Object.assign(config, changes)
+    refresh()
+    window.yaweb.patchState(changes)
   }
 
   document.getElementById('pin').onclick = () => window.yaweb.togglePin()
@@ -320,31 +328,34 @@
     const key = e.key.toLowerCase()
 
     if (TOOL_KEYS[key]) {
-      config.tool = TOOL_KEYS[key]
-      refresh()
+      setState({ tool: TOOL_KEYS[key] })
       return
     }
     if (key >= '1' && key <= String(COLORS.length)) {
-      config.colorIndex = Number(key) - 1
-      refresh()
+      setState({ colorIndex: Number(key) - 1 })
       return
     }
     if (key === '+' || key === '.') {
-      config.widthIndex = Math.min(WIDTHS.length - 1, config.widthIndex + 1)
-      refresh()
+      setState({ widthIndex: Math.min(WIDTHS.length - 1, config.widthIndex + 1) })
     }
     if (key === '-' || key === ',') {
-      config.widthIndex = Math.max(0, config.widthIndex - 1)
-      refresh()
+      setState({ widthIndex: Math.max(0, config.widthIndex - 1) })
     }
   })
 
   // --- main process --------------------------------------------------------
 
-  window.yaweb.onDrawMode((enabled) => {
+  window.yaweb.onDrawMode(({ enabled, toolbar }) => {
     drawMode = enabled
     document.body.classList.toggle('draw', enabled)
+    document.body.classList.toggle('has-toolbar', enabled && toolbar)
     if (!enabled) closeEditor(false)
+    refresh()
+  })
+
+  // Tool state and timings are owned by the main process and shared across monitors.
+  window.yaweb.onState((state) => {
+    Object.assign(config, state)
     refresh()
   })
 

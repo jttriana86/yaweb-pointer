@@ -1,0 +1,30 @@
+appId: com.yaweb.pointer
+productName: YaWeb Pointer
+copyright: Copyright © 2026 YaWeb
+
+directories:
+  output: dist
+  buildResources: assets
+
+files:
+  - package.json
+  - src/**/*
+  - assets/icons/*.png
+  - '!scripts/**'
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: assets/icons/icon-512.png
+  # No code signing certificate: Windows SmartScreen will warn on first install.
+  signAndEditExecutable: true
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: YaWeb Pointer
+  artifactName: ${productName} ${version} Setup.${ext}

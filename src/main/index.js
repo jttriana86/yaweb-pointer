@@ -1,61 +1,26 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, screen, nativeImage } = require('electron')
+const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, nativeImage, shell } = require('electron')
 const path = require('node:path')
+
+const settings = require('./settings')
+const { OverlayManager } = require('./overlay-manager')
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons')
 
-/** @type {BrowserWindow | null} */
-let overlay = null
+const overlays = new OverlayManager()
+
 /** @type {Tray | null} */
 let tray = null
+/** @type {BrowserWindow | null} */
+let settingsWindow = null
 
-// When false the overlay is click-through and the desktop below receives every event.
 let drawMode = false
-// Main owns this so the tray menu and the overlay never disagree.
+// Main owns pin state so the tray menu and every overlay always agree.
 let pinMode = false
 
-function createOverlay() {
-  const display = screen.getPrimaryDisplay()
-  const { x, y, width, height } = display.bounds
-
-  overlay = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    transparent: true,
-    backgroundColor: '#00000000',
-    frame: false,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    focusable: false,
-    show: false,
-    webPreferences: {
-      preload: path.join(__dirname, '..', 'preload', 'bridge.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
-
-  // 'screen-saver' is the highest level Electron exposes — needed to sit above
-  // the taskbar and most fullscreen apps.
-  overlay.setAlwaysOnTop(true, 'screen-saver')
-  overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay', 'index.html'))
-  overlay.once('ready-to-show', () => {
-    overlay.showInactive() // show without stealing focus from whatever is in front
-    applyDrawMode()
-  })
-}
-
-function send(channel, payload) {
-  if (overlay && !overlay.isDestroyed()) overlay.webContents.send(channel, payload)
-}
+// Only one instance may own the global shortcuts.
+if (!app.requestSingleInstanceLock()) app.quit()
 
 // --- modes -----------------------------------------------------------------
 
@@ -65,10 +30,10 @@ function send(channel, payload) {
  */
 function bindDrawShortcuts() {
   globalShortcut.register('Escape', () => {
-    send('overlay:clear')
+    overlays.send('overlay:clear')
     setDrawMode(false)
   })
-  globalShortcut.register('CommandOrControl+Z', () => send('overlay:undo'))
+  globalShortcut.register('CommandOrControl+Z', () => overlays.send('overlay:undo'))
 }
 
 function unbindDrawShortcuts() {
@@ -76,20 +41,10 @@ function unbindDrawShortcuts() {
   globalShortcut.unregister('CommandOrControl+Z')
 }
 
-function applyDrawMode() {
-  if (!overlay) return
-  // forward:true keeps move events flowing to the renderer while clicks pass
-  // through, which the toolbar hover states will need. Windows + macOS only.
-  overlay.setIgnoreMouseEvents(!drawMode, { forward: true })
-  overlay.setFocusable(drawMode)
-  if (drawMode) overlay.focus()
-  send('overlay:draw-mode', drawMode)
-}
-
 function setDrawMode(enabled) {
   if (drawMode === enabled) return
   drawMode = enabled
-  applyDrawMode()
+  overlays.setDrawMode(enabled)
   if (enabled) bindDrawShortcuts()
   else unbindDrawShortcuts()
   refreshTrayMenu()
@@ -97,12 +52,37 @@ function setDrawMode(enabled) {
 
 function setPinMode(enabled) {
   pinMode = enabled
-  send('overlay:set-pin', pinMode)
+  overlays.send('overlay:set-pin', pinMode)
   refreshTrayMenu()
 }
 
-function clearBoard() {
-  send('overlay:clear')
+// --- settings window -------------------------------------------------------
+
+function openSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.focus()
+    return
+  }
+
+  settingsWindow = new BrowserWindow({
+    width: 460,
+    height: 430,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    title: 'YaWeb Pointer',
+    icon: path.join(ICONS, 'icon-256.png'),
+    backgroundColor: '#141417',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload', 'settings-bridge.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  settingsWindow.loadFile(path.join(__dirname, '..', 'renderer', 'settings', 'index.html'))
+  settingsWindow.on('closed', () => { settingsWindow = null })
 }
 
 // --- tray ------------------------------------------------------------------
@@ -125,8 +105,9 @@ function refreshTrayMenu() {
       accelerator: 'Alt+P',
       click: () => setPinMode(!pinMode)
     },
-    { label: 'Limpiar pantalla', accelerator: 'Esc', click: clearBoard },
+    { label: 'Limpiar pantalla', accelerator: 'Esc', click: () => overlays.send('overlay:clear') },
     { type: 'separator' },
+    { label: 'Ajustes…', click: openSettings },
     {
       label: 'Iniciar con Windows',
       type: 'checkbox',
@@ -153,7 +134,7 @@ function createTray() {
 // --- lifecycle -------------------------------------------------------------
 
 app.whenReady().then(() => {
-  createOverlay()
+  overlays.init(settings.get())
   createTray()
 
   globalShortcut.register('Alt+D', () => setDrawMode(!drawMode))
@@ -161,7 +142,16 @@ app.whenReady().then(() => {
   globalShortcut.register('Alt+Q', () => app.quit())
 })
 
+app.on('second-instance', openSettings)
+
+// --- ipc -------------------------------------------------------------------
+
 ipcMain.on('overlay:toggle-pin', () => setPinMode(!pinMode))
+
+// Tool, colour and width changes made on one monitor apply to all of them.
+ipcMain.on('overlay:patch-state', (_event, changes) => {
+  overlays.setState(settings.patch(changes))
+})
 
 // The text editor needs Esc and Ctrl+Z for itself while it has focus.
 ipcMain.on('overlay:typing', (_event, typing) => {
@@ -169,8 +159,22 @@ ipcMain.on('overlay:typing', (_event, typing) => {
   else if (drawMode) bindDrawShortcuts()
 })
 
-ipcMain.on('overlay:quit', () => app.quit())
+ipcMain.handle('settings:get', () => ({
+  ...settings.get(),
+  openAtLogin: app.getLoginItemSettings().openAtLogin
+}))
+
+ipcMain.on('settings:patch', (_event, changes) => {
+  if ('openAtLogin' in changes) {
+    app.setLoginItemSettings({ openAtLogin: changes.openAtLogin })
+    delete changes.openAtLogin
+    refreshTrayMenu()
+  }
+  if (Object.keys(changes).length > 0) overlays.setState(settings.patch(changes))
+})
+
+ipcMain.on('settings:open-folder', () => shell.showItemInFolder(settings.FILE))
 
 app.on('will-quit', () => globalShortcut.unregisterAll())
-// Tray-resident app: the overlay window closing must not end the process.
+// Tray-resident app: overlay windows closing must not end the process.
 app.on('window-all-closed', () => {})

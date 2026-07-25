@@ -8,9 +8,11 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "icons": "electron scripts/make-icons.js"
+    "icons": "electron scripts/make-icons.js",
+    "dist": "electron-builder --win"
   },
   "devDependencies": {
-    "electron": "^43.2.0"
+    "electron": "^43.2.0",
+    "electron-builder": "^26.15.3"
   }
 }
