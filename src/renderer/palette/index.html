@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>YaWeb Pointer</title>
+<style>
+  :root {
+    --yaweb-red: #E63950;
+    --yaweb-amber: #F5A623;
+    --panel: rgba(20, 20, 23, 0.94);
+    /* 56px button + 10px of shadow room on each side. Must match CELL in main/palette-window.js. */
+    --cell: 76px;
+  }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    user-select: none;
+  }
+
+  /*
+   * The window is resized to fit #root, never the other way round. #root is
+   * pinned to the corner where the button sits, so the button stays put while
+   * the window grows away from the nearest screen edges.
+   */
+  #root {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    padding: 10px;
+    box-sizing: border-box;
+    gap: 8px;
+  }
+  #root.left { left: 0; align-items: flex-start; }
+  #root.right { right: 0; align-items: flex-end; }
+  #root.top { top: 0; }
+  #root.bottom { bottom: 0; flex-direction: column-reverse; }
+
+  #row { display: flex; align-items: center; gap: 8px; }
+  #root.right #row { flex-direction: row-reverse; }
+
+  /* ---- the button ---- */
+
+  #puck {
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.16);
+    background: var(--panel);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+    cursor: pointer;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+  #puck:hover { transform: scale(1.05); }
+  #puck img { width: 36px; height: 36px; pointer-events: none; }
+  body.draw #puck { border-color: var(--yaweb-red); }
+  body.laser #puck, body.frozen #puck { border-color: var(--yaweb-amber); }
+
+  /* ---- panels ---- */
+
+  .panel {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+  }
+  body:not(.expanded) #tools,
+  body:not(.expanded) #flyout,
+  #flyout:empty { display: none; }
+
+  /* Options open under the tools, not under the button. */
+  #root.left #flyout { margin-left: 64px; }
+  #root.right #flyout { margin-right: 64px; }
+
+  .sep {
+    width: 1px;
+    height: 24px;
+    margin: 0 4px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  button.tool {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  button.tool:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  button.tool.on { background: var(--yaweb-red); color: #fff; }
+  button.tool.on.amber { background: var(--yaweb-amber); color: #1a1a1a; }
+  button.tool.open { background: rgba(255, 255, 255, 0.16); color: #fff; }
+  button.tool svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .disc {
+    display: block;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+  }
+  #color .disc { width: 18px; height: 18px; }
+
+  .swatch {
+    width: 22px;
+    height: 22px;
+    margin: 0 2px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    transition: transform 120ms ease;
+  }
+  .swatch:hover, .swatch.on { transform: scale(1.14); }
+  .swatch.on { border-color: #fff; }
+
+  .tick {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .tick:hover { background: rgba(255, 255, 255, 0.1); }
+  .tick i, #width i {
+    display: block;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.6);
+    pointer-events: none;
+  }
+  .tick.on i, #width i { background: #fff; }
+</style>
+</head>
+<body>
+  <div id="root" class="left top">
+    <div id="row">
+      <button id="puck" title="YaWeb Pointer — clic para abrir, arrastra para mover">
+        <img src="../../../assets/icons/icon-128.png" alt="" draggable="false">
+      </button>
+
+      <div id="tools" class="panel">
+        <button class="tool" data-mode="off" title="Ratón: salir sin borrar (Esc)">
+          <svg viewBox="0 0 24 24"><path d="M6 3l12 9-5.5 1.2L10 19z"/></svg>
+        </button>
+        <button class="tool" data-mode="laser" title="Láser (Alt+L)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.6" fill="currentColor"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2"/></svg>
+        </button>
+
+        <div class="sep"></div>
+
+        <button class="tool" data-tool="pen" title="Lápiz (P)">
+          <svg viewBox="0 0 24 24"><path d="M4 20l4-1 10-10a2.1 2.1 0 0 0-3-3L5 16z"/></svg>
+        </button>
+        <button class="tool" data-tool="highlighter" title="Marcador (M)">
+          <svg viewBox="0 0 24 24"><path d="M5 19h14"/><path d="M7 15l8-8a2.2 2.2 0 0 1 3 3l-8 8H7z" stroke-width="2.6"/></svg>
+        </button>
+        <button class="tool" data-tool="eraser" title="Goma: borra el trazo que toques (E)">
+          <svg viewBox="0 0 24 24"><path d="M9 19h10"/><path d="M13.5 5.5l5 5a1.6 1.6 0 0 1 0 2.2L12.2 19H8.6l-3.1-3.1a1.6 1.6 0 0 1 0-2.2l5.8-8.2a1.6 1.6 0 0 1 2.2 0z"/><path d="M8.5 9.5l6 6"/></svg>
+        </button>
+        <button class="tool" id="shapes" title="Formas y texto">
+          <svg viewBox="0 0 24 24"></svg>
+        </button>
+
+        <div class="sep"></div>
+
+        <button class="tool" id="color" title="Color (1–6)"><span class="disc"></span></button>
+        <button class="tool" id="width" title="Grosor (− / +)"><i></i></button>
+
+        <div class="sep"></div>
+
+        <button class="tool" id="undo" title="Deshacer (Ctrl+Z)">
+          <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+        </button>
+        <button class="tool" id="redo" title="Rehacer (Ctrl+Y)">
+          <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>
+        </button>
+        <button class="tool" id="freeze" title="Congelar: la tinta se queda y el clic vuelve a las apps (Alt+Shift+D)">
+          <svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z"/><path d="M12 15v5"/></svg>
+        </button>
+        <button class="tool" id="fade" title="Desvanecer los trazos a los pocos segundos (Alt+P)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="6.5"/><path d="M12 10v3.5l2.2 1.6M9.5 3.5h5"/></svg>
+        </button>
+        <button class="tool" id="trash" title="Limpiar la pantalla">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="flyout" class="panel"></div>
+  </div>
+
+<script type="module">
+  import { COLORS, WIDTHS } from '../overlay/engine.js'
+
+  const SHAPES = {
+    arrow: { title: 'Flecha (F)', icon: '<path d="M5 19L19 5"/><path d="M11 5h8v8"/>' },
+    rect: { title: 'Rectángulo (R)', icon: '<rect x="4" y="6" width="16" height="12" rx="1.5"/>' },
+    ellipse: { title: 'Círculo (C)', icon: '<ellipse cx="12" cy="12" rx="8" ry="7"/>' },
+    text: { title: 'Texto (T)', icon: '<path d="M5 6h14M12 6v12M9 18h6"/>' }
+  }
+  const SHAPES_ICON = '<rect x="3.5" y="9.5" width="11" height="11" rx="1.5"/><circle cx="15.5" cy="8.5" r="5"/>'
+
+  const root = document.getElementById('root')
+  const puck = document.getElementById('puck')
+  const flyout = document.getElementById('flyout')
+  const $ = (id) => document.getElementById(id)
+
+  const state = { tool: 'pen', colorIndex: 0, widthIndex: 1, fade: false }
+  let mode = 'off'
+  let frozen = false
+  /** @type {null | 'shapes' | 'color' | 'width'} */
+  let openFlyout = null
+
+  const dotSize = (i) => 4 + i * 3
+
+  // --- actions ---------------------------------------------------------------
+
+  function patch(changes) {
+    Object.assign(state, changes)
+    refresh()
+    window.yaweb.patchState(changes)
+  }
+
+  /** Picking a drawing tool is also how you start drawing: no shortcut needed. */
+  function pickTool(tool) {
+    patch({ tool })
+    window.yaweb.setMode('draw')
+    setFlyout(null)
+  }
+
+  function setExpanded(expanded) {
+    document.body.classList.toggle('expanded', expanded)
+    if (!expanded) setFlyout(null)
+  }
+
+  function setFlyout(name) {
+    openFlyout = openFlyout === name ? null : name
+    renderFlyout()
+    refresh()
+  }
+
+  // --- rendering -------------------------------------------------------------
+
+  function renderFlyout() {
+    flyout.replaceChildren()
+
+    if (openFlyout === 'shapes') {
+      for (const [tool, { title, icon }] of Object.entries(SHAPES)) {
+        const button = document.createElement('button')
+        button.className = 'tool'
+        button.title = title
+        button.innerHTML = `<svg viewBox="0 0 24 24">${icon}</svg>`
+        button.classList.toggle('on', mode === 'draw' && state.tool === tool)
+        button.onclick = () => pickTool(tool)
+        flyout.appendChild(button)
+      }
+    }
+
+    if (openFlyout === 'color') {
+      COLORS.forEach((color, i) => {
+        const dot = document.createElement('div')
+        dot.className = 'swatch'
+        dot.style.background = color
+        dot.title = `Color ${i + 1}`
+        dot.classList.toggle('on', i === state.colorIndex)
+        dot.onclick = () => { patch({ colorIndex: i }); setFlyout(null) }
+        flyout.appendChild(dot)
+      })
+    }
+
+    if (openFlyout === 'width') {
+      WIDTHS.forEach((_w, i) => {
+        const tick = document.createElement('div')
+        tick.className = 'tick'
+        tick.title = `Grosor ${i + 1}`
+        tick.classList.toggle('on', i === state.widthIndex)
+        const dot = document.createElement('i')
+        dot.style.width = dot.style.height = `${dotSize(i)}px`
+        tick.appendChild(dot)
+        tick.onclick = () => { patch({ widthIndex: i }); setFlyout(null) }
+        flyout.appendChild(tick)
+      })
+    }
+  }
+
+  function refresh() {
+    document.body.classList.toggle('draw', mode === 'draw')
+    document.body.classList.toggle('laser', mode === 'laser')
+    document.body.classList.toggle('frozen', frozen)
+
+    for (const button of document.querySelectorAll('[data-mode]')) {
+      const on = button.dataset.mode === mode
+      button.classList.toggle('on', on)
+      button.classList.toggle('amber', on && mode === 'laser')
+    }
+    for (const button of document.querySelectorAll('[data-tool]')) {
+      button.classList.toggle('on', mode === 'draw' && button.dataset.tool === state.tool)
+    }
+
+    // The shapes button wears the icon of the shape in hand, like the rest of the row.
+    const shape = SHAPES[state.tool]
+    $('shapes').querySelector('svg').innerHTML = shape ? shape.icon : SHAPES_ICON
+    $('shapes').classList.toggle('on', mode === 'draw' && Boolean(shape))
+    $('shapes').classList.toggle('open', openFlyout === 'shapes')
+
+    $('color').querySelector('.disc').style.background = COLORS[state.colorIndex]
+    $('color').classList.toggle('open', openFlyout === 'color')
+
+    const dot = $('width').querySelector('i')
+    dot.style.width = dot.style.height = `${dotSize(state.widthIndex)}px`
+    $('width').classList.toggle('open', openFlyout === 'width')
+
+    $('freeze').classList.toggle('on', frozen)
+    $('freeze').classList.toggle('amber', frozen)
+    $('fade').classList.toggle('on', state.fade)
+    $('fade').classList.toggle('amber', state.fade)
+  }
+
+  // --- wiring ----------------------------------------------------------------
+
+  for (const button of document.querySelectorAll('[data-mode]')) {
+    button.onclick = () => window.yaweb.setMode(button.dataset.mode === mode ? 'off' : button.dataset.mode)
+  }
+  for (const button of document.querySelectorAll('[data-tool]')) {
+    button.onclick = () => pickTool(button.dataset.tool)
+  }
+
+  $('shapes').onclick = () => setFlyout('shapes')
+  $('color').onclick = () => setFlyout('color')
+  $('width').onclick = () => setFlyout('width')
+  $('undo').onclick = () => window.yaweb.undo()
+  $('redo').onclick = () => window.yaweb.redo()
+  $('freeze').onclick = () => window.yaweb.toggleFreeze()
+  $('fade').onclick = () => patch({ fade: !state.fade })
+  $('trash').onclick = () => window.yaweb.clear()
+
+  // The button is both a click target and a drag handle. Screen coordinates,
+  // because the window moves under the pointer while dragging.
+  let press = null
+
+  puck.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    puck.setPointerCapture(e.pointerId)
+    press = { x: e.screenX, y: e.screenY, dragging: false }
+  })
+
+  // Move and up are heard on the window: they must arrive wherever the pointer ends up.
+  window.addEventListener('pointermove', (e) => {
+    if (!press || press.dragging) return
+    if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < 4) return
+    press.dragging = true
+    window.yaweb.dragStart()
+  })
+
+  function release(click) {
+    if (!press) return
+    if (press.dragging) window.yaweb.dragEnd()
+    else if (click) setExpanded(!document.body.classList.contains('expanded'))
+    press = null
+  }
+  window.addEventListener('pointerup', () => release(true))
+  window.addEventListener('pointercancel', () => release(false))
+
+  new ResizeObserver(() => {
+    window.yaweb.resize({ width: root.offsetWidth, height: root.offsetHeight })
+  }).observe(root)
+
+  // --- main process ----------------------------------------------------------
+
+  window.yaweb.onState((next) => {
+    Object.assign(state, next)
+    renderFlyout()
+    refresh()
+  })
+
+  window.yaweb.onMode((next) => {
+    mode = next.mode
+    frozen = next.frozen
+    renderFlyout()
+    refresh()
+  })
+
+  window.yaweb.onLayout(({ side, vside }) => {
+    root.className = `${side} ${vside}`
+  })
+
+  window.yaweb.onExpand(() => setExpanded(true))
+
+  refresh()
+</script>
+</body>
+</html>

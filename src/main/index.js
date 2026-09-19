@@ -1,23 +1,30 @@
 'use strict'
 
-const { app, BrowserWindow, Menu, Tray, globalShortcut, ipcMain, nativeImage, shell } = require('electron')
+const { app, Menu, Tray, globalShortcut, ipcMain, nativeImage } = require('electron')
 const path = require('node:path')
 
 const settings = require('./settings')
 const { OverlayManager } = require('./overlay-manager')
+const { PaletteWindow } = require('./palette-window')
 
 const ICONS = path.join(__dirname, '..', '..', 'assets', 'icons')
 
 const overlays = new OverlayManager()
+const palette = new PaletteWindow({
+  anchor: settings.get().palette,
+  onMoved: (anchor) => settings.patch({ palette: anchor })
+})
 
 /** @type {Tray | null} */
 let tray = null
-/** @type {BrowserWindow | null} */
-let settingsWindow = null
 
-let drawMode = false
-// Main owns pin state so the tray menu and every overlay always agree.
-let pinMode = false
+// Main owns the mode so the tray, the palette and every overlay always agree.
+/** @type {'off' | 'draw' | 'laser'} */
+let mode = 'off'
+// Frozen ink stays on screen while clicks go back to the apps underneath.
+let frozen = false
+/** @type {Electron.WebContents | null} the overlay that last changed its ink */
+let lastCanvas = null
 
 // Only one instance may own the global shortcuts.
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -25,64 +32,70 @@ if (!app.requestSingleInstanceLock()) app.quit()
 // --- modes -----------------------------------------------------------------
 
 /**
- * Esc and Ctrl+Z are bound only while drawing. Registering them globally at all
- * times would hijack both keys system-wide and break every other app.
+ * Esc and undo/redo are bound only while drawing. Registering them globally at
+ * all times would hijack those keys system-wide and break every other app.
  */
 function bindDrawShortcuts() {
-  globalShortcut.register('Escape', () => {
-    overlays.send('overlay:clear')
-    setDrawMode(false)
-  })
-  globalShortcut.register('CommandOrControl+Z', () => overlays.send('overlay:undo'))
+  // Leaving is not erasing: the ink waits until you come back or clear it.
+  globalShortcut.register('Escape', () => setMode('off'))
+  globalShortcut.register('CommandOrControl+Z', () => sendToFocused('overlay:undo'))
+  globalShortcut.register('CommandOrControl+Y', () => sendToFocused('overlay:redo'))
+  globalShortcut.register('CommandOrControl+Shift+Z', () => sendToFocused('overlay:redo'))
 }
 
 function unbindDrawShortcuts() {
-  globalShortcut.unregister('Escape')
-  globalShortcut.unregister('CommandOrControl+Z')
-}
-
-function setDrawMode(enabled) {
-  if (drawMode === enabled) return
-  drawMode = enabled
-  overlays.setDrawMode(enabled)
-  if (enabled) bindDrawShortcuts()
-  else unbindDrawShortcuts()
-  refreshTrayMenu()
-}
-
-function setPinMode(enabled) {
-  pinMode = enabled
-  overlays.send('overlay:set-pin', pinMode)
-  refreshTrayMenu()
-}
-
-// --- settings window -------------------------------------------------------
-
-function openSettings() {
-  if (settingsWindow && !settingsWindow.isDestroyed()) {
-    settingsWindow.focus()
-    return
+  for (const key of ['Escape', 'CommandOrControl+Z', 'CommandOrControl+Y', 'CommandOrControl+Shift+Z']) {
+    globalShortcut.unregister(key)
   }
+}
 
-  settingsWindow = new BrowserWindow({
-    width: 460,
-    height: 430,
-    resizable: false,
-    maximizable: false,
-    minimizable: false,
-    title: 'YaWeb Pointer',
-    icon: path.join(ICONS, 'icon-256.png'),
-    backgroundColor: '#141417',
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(__dirname, '..', 'preload', 'settings-bridge.js'),
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
+/**
+ * Each monitor keeps its own history, so undo goes to the one you last drew on —
+ * not the one under the cursor, which is wherever the palette happens to be.
+ */
+function sendToFocused(channel) {
+  const target = lastCanvas && !lastCanvas.isDestroyed() ? lastCanvas : overlays.focused()?.webContents
+  if (target) target.send(channel)
+}
 
-  settingsWindow.loadFile(path.join(__dirname, '..', 'renderer', 'settings', 'index.html'))
-  settingsWindow.on('closed', () => { settingsWindow = null })
+function applyModes() {
+  unbindDrawShortcuts()
+  if (mode === 'draw') bindDrawShortcuts()
+
+  overlays.setMode(mode, mode === 'draw' || frozen)
+  palette.send('palette:mode', { mode, frozen })
+  refreshTrayMenu()
+}
+
+function setMode(next) {
+  if (mode === next) return
+  mode = next
+  if (mode === 'draw') frozen = false
+  applyModes()
+}
+
+const toggleMode = (target) => setMode(mode === target ? 'off' : target)
+
+/** Freeze keeps the ink visible and hands the mouse back; unfreezing resumes drawing. */
+function toggleFreeze() {
+  frozen = !frozen
+  if (frozen && mode === 'draw') mode = 'off'
+  else if (!frozen) mode = 'draw'
+  applyModes()
+}
+
+function patchState(changes) {
+  const state = settings.patch(changes)
+  overlays.setState(state)
+  palette.send('palette:state', state)
+  refreshTrayMenu()
+}
+
+function setPaletteVisible(visible) {
+  if (visible) palette.show()
+  else palette.hide()
+  settings.patch({ paletteVisible: visible })
+  refreshTrayMenu()
 }
 
 // --- tray ------------------------------------------------------------------
@@ -94,20 +107,39 @@ function refreshTrayMenu() {
     {
       label: 'Dibujar',
       type: 'checkbox',
-      checked: drawMode,
+      checked: mode === 'draw',
       accelerator: 'Alt+D',
-      click: () => setDrawMode(!drawMode)
+      click: () => toggleMode('draw')
     },
     {
-      label: 'Fijar trazos (no se borran)',
+      label: 'Láser',
       type: 'checkbox',
-      checked: pinMode,
-      accelerator: 'Alt+P',
-      click: () => setPinMode(!pinMode)
+      checked: mode === 'laser',
+      accelerator: 'Alt+L',
+      click: () => toggleMode('laser')
     },
-    { label: 'Limpiar pantalla', accelerator: 'Esc', click: () => overlays.send('overlay:clear') },
+    {
+      label: 'Congelar tinta',
+      type: 'checkbox',
+      checked: frozen,
+      accelerator: 'Alt+Shift+D',
+      click: toggleFreeze
+    },
+    {
+      label: 'Desvanecer trazos',
+      type: 'checkbox',
+      checked: settings.get().fade,
+      accelerator: 'Alt+P',
+      click: () => patchState({ fade: !settings.get().fade })
+    },
+    { label: 'Limpiar pantalla', click: () => overlays.send('overlay:clear') },
     { type: 'separator' },
-    { label: 'Ajustes…', click: openSettings },
+    {
+      label: 'Mostrar botón flotante',
+      type: 'checkbox',
+      checked: palette.visible,
+      click: (item) => setPaletteVisible(item.checked)
+    },
     {
       label: 'Iniciar con Windows',
       type: 'checkbox',
@@ -121,59 +153,72 @@ function refreshTrayMenu() {
     { label: 'Salir', accelerator: 'Alt+Q', click: () => app.quit() }
   ]))
 
-  tray.setToolTip(drawMode ? 'YaWeb Pointer — dibujando' : 'YaWeb Pointer')
+  const status = { off: '', draw: ' — dibujando', laser: ' — láser' }[mode]
+  tray.setToolTip(`YaWeb Pointer${status}`)
 }
 
 function createTray() {
   // 32px source lets Windows pick a crisp size on HiDPI displays.
   tray = new Tray(nativeImage.createFromPath(path.join(ICONS, 'icon-32.png')))
-  tray.on('double-click', () => setDrawMode(!drawMode))
+  tray.on('double-click', () => toggleMode('draw'))
   refreshTrayMenu()
 }
 
 // --- lifecycle -------------------------------------------------------------
 
 app.whenReady().then(() => {
+  overlays.onRaised = () => palette.raise()
   overlays.init(settings.get())
+
+  palette.create(() => {
+    palette.send('palette:state', settings.get())
+    palette.send('palette:mode', { mode, frozen })
+    if (settings.get().paletteVisible) palette.show()
+    refreshTrayMenu()
+  })
+
   createTray()
 
-  globalShortcut.register('Alt+D', () => setDrawMode(!drawMode))
-  globalShortcut.register('Alt+P', () => setPinMode(!pinMode))
+  globalShortcut.register('Alt+D', () => toggleMode('draw'))
+  globalShortcut.register('Alt+L', () => toggleMode('laser'))
+  globalShortcut.register('Alt+Shift+D', toggleFreeze)
+  globalShortcut.register('Alt+P', () => patchState({ fade: !settings.get().fade }))
   globalShortcut.register('Alt+Q', () => app.quit())
 })
 
-app.on('second-instance', openSettings)
+// Launching the app again is how you get the button back if you hid it.
+app.on('second-instance', () => {
+  setPaletteVisible(true)
+  palette.send('palette:expand')
+})
 
 // --- ipc -------------------------------------------------------------------
 
-ipcMain.on('overlay:toggle-pin', () => setPinMode(!pinMode))
-
-// Tool, colour and width changes made on one monitor apply to all of them.
-ipcMain.on('overlay:patch-state', (_event, changes) => {
-  overlays.setState(settings.patch(changes))
-})
+// Tool, colour and width changes made anywhere apply everywhere.
+ipcMain.on('overlay:patch-state', (_event, changes) => patchState(changes))
+ipcMain.on('palette:patch-state', (_event, changes) => patchState(changes))
 
 // The text editor needs Esc and Ctrl+Z for itself while it has focus.
 ipcMain.on('overlay:typing', (_event, typing) => {
   if (typing) unbindDrawShortcuts()
-  else if (drawMode) bindDrawShortcuts()
+  else if (mode === 'draw') bindDrawShortcuts()
 })
 
-ipcMain.handle('settings:get', () => ({
-  ...settings.get(),
-  openAtLogin: app.getLoginItemSettings().openAtLogin
-}))
+ipcMain.on('overlay:activity', (event) => { lastCanvas = event.sender })
 
-ipcMain.on('settings:patch', (_event, changes) => {
-  if ('openAtLogin' in changes) {
-    app.setLoginItemSettings({ openAtLogin: changes.openAtLogin })
-    delete changes.openAtLogin
-    refreshTrayMenu()
-  }
-  if (Object.keys(changes).length > 0) overlays.setState(settings.patch(changes))
+// H hides the button while drawing, to record without it in frame.
+ipcMain.on('overlay:toggle-palette', () => setPaletteVisible(!palette.visible))
+
+ipcMain.on('palette:set-mode', (_event, next) => {
+  if (['off', 'draw', 'laser'].includes(next)) setMode(next)
 })
-
-ipcMain.on('settings:open-folder', () => shell.showItemInFolder(settings.FILE))
+ipcMain.on('palette:toggle-freeze', toggleFreeze)
+ipcMain.on('palette:undo', () => sendToFocused('overlay:undo'))
+ipcMain.on('palette:redo', () => sendToFocused('overlay:redo'))
+ipcMain.on('palette:clear', () => overlays.send('overlay:clear'))
+ipcMain.on('palette:resize', (_event, size) => palette.setSize(size))
+ipcMain.on('palette:drag-start', () => palette.startDrag())
+ipcMain.on('palette:drag-end', () => palette.endDrag())
 
 app.on('will-quit', () => globalShortcut.unregisterAll())
 // Tray-resident app: overlay windows closing must not end the process.

@@ -15,9 +15,14 @@ class OverlayManager {
   constructor() {
     /** @type {Map<number, BrowserWindow>} displayId -> window */
     this.windows = new Map()
-    this.drawMode = false
+    this.mode = 'off'
+    this.inkVisible = false
     this.state = null
     this.rebuilding = false
+    this.laserTimer = null
+    this.laserDisplay = null
+    // Set by main: the palette must be re-raised whenever an overlay takes focus.
+    this.onRaised = () => {}
   }
 
   init(state) {
@@ -54,7 +59,7 @@ class OverlayManager {
     }
 
     this.rebuilding = false
-    this.applyDrawMode()
+    this.applyMode()
   }
 
   createWindow(display) {
@@ -93,8 +98,10 @@ class OverlayManager {
     win.once('ready-to-show', () => {
       win.showInactive() // never steal focus from whatever is in front
       win.webContents.send('overlay:state', this.state)
-      this.applyDrawMode()
+      this.applyMode()
     })
+    // Clicking an overlay lifts it above the palette, which shares its level.
+    win.on('focus', () => this.onRaised())
 
     return win
   }
@@ -119,27 +126,66 @@ class OverlayManager {
     this.send('overlay:state', state)
   }
 
-  setDrawMode(enabled) {
-    this.drawMode = enabled
-    this.applyDrawMode()
+  /** @param {'off' | 'draw' | 'laser'} mode */
+  setMode(mode, inkVisible) {
+    this.mode = mode
+    this.inkVisible = inkVisible
+    this.applyMode()
   }
 
-  applyDrawMode() {
-    // Only the display under the cursor gets the toolbar — several copies of it
-    // across monitors would be noise.
-    const active = this.drawMode ? this.focused() : null
+  applyMode() {
+    const drawing = this.mode === 'draw'
+    const active = drawing ? this.focused() : null
 
     for (const win of this.all) {
-      // forward:true keeps move events flowing while clicks pass through.
-      win.setIgnoreMouseEvents(!this.drawMode, { forward: true })
-      win.setFocusable(this.drawMode)
-      win.webContents.send('overlay:draw-mode', {
-        enabled: this.drawMode,
-        toolbar: win === active
-      })
+      // Only drawing captures the mouse; the laser and frozen ink never block a click.
+      win.setIgnoreMouseEvents(!drawing)
+      win.setFocusable(drawing)
+      win.webContents.send('overlay:mode', { mode: this.mode, inkVisible: this.inkVisible })
     }
 
     if (active) active.focus()
+
+    if (this.mode === 'laser') this.startLaser()
+    else this.stopLaser()
+
+    this.onRaised()
+  }
+
+  // --- laser -----------------------------------------------------------------
+
+  /**
+   * The overlay is click-through while the laser is on, so it gets no pointer
+   * events of its own: main polls the cursor and feeds the display it is on.
+   * The timer only exists while the laser does.
+   */
+  startLaser() {
+    if (this.laserTimer) return
+    this.laserTimer = setInterval(() => {
+      const point = screen.getCursorScreenPoint()
+      const display = screen.getDisplayNearestPoint(point)
+
+      if (this.laserDisplay !== null && this.laserDisplay !== display.id) {
+        this.sendTo(this.laserDisplay, 'overlay:laser', null)
+      }
+      this.laserDisplay = display.id
+      this.sendTo(display.id, 'overlay:laser', {
+        x: point.x - display.bounds.x,
+        y: point.y - display.bounds.y
+      })
+    }, 1000 / 60)
+  }
+
+  stopLaser() {
+    if (!this.laserTimer) return
+    clearInterval(this.laserTimer)
+    this.laserTimer = null
+    this.laserDisplay = null
+  }
+
+  sendTo(displayId, channel, payload) {
+    const win = this.windows.get(displayId)
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
   }
 }
 

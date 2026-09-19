@@ -7,11 +7,16 @@ const fs = require('node:fs')
 const FILE = path.join(app.getPath('userData'), 'settings.json')
 
 const DEFAULTS = {
-  fadeDelay: 5000, // ms visible before fading; Infinity is not stored, use pin instead
+  // Ink stays until you clear it. Turn fade on from the palette for demo-style strokes.
+  fade: false,
+  fadeDelay: 5000, // ms visible before fading, only used while fade is on
   fadeDuration: 600,
   tool: 'pen',
   colorIndex: 0,
-  widthIndex: 1
+  widthIndex: 1,
+  paletteVisible: true,
+  // Top-left of the floating button in screen DIPs; null means "pick a default".
+  palette: null
 }
 
 let cache = null

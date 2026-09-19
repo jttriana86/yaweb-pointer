@@ -1,6 +1,6 @@
 {
   "name": "yaweb-pointer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Screen annotation overlay for Windows",
   "main": "src/main/index.js",
   "author": "YaWeb",
